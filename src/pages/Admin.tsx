@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { Axis, DataPoint, Indicator } from '../types';
-import { loadIndicators, saveIndicators } from '../lib/storage';
+import { fetchIndicators, upsertIndicator, deleteIndicatorById } from '../lib/storage';
+import { useAuth } from '../lib/auth';
 
 type AxisForm = Required<Axis>;
 interface IndicatorForm {
@@ -39,6 +40,8 @@ const slugify = (title: string) =>
 
 export default function Admin() {
   const [searchParams] = useSearchParams();
+  const { email, isEditor, loading: authLoading, signInWithGoogle, signOut } = useAuth();
+
   const [indicators, setIndicators] = useState<Indicator[]>([]);
   const [editingIndicator, setEditingIndicator] = useState<Indicator | null>(null);
   const [showIndicatorForm, setShowIndicatorForm] = useState(false);
@@ -46,23 +49,27 @@ export default function Admin() {
   const [indicatorForm, setIndicatorForm] = useState<IndicatorForm>(emptyIndicatorForm);
   const [pointForm, setPointForm] = useState<DataPoint>(emptyPoint);
   const [editingPointIndex, setEditingPointIndex] = useState(-1);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'Administration - Visualisateur 3D';
-    const list = loadIndicators();
-    setIndicators(list);
-    const editId = searchParams.get('edit');
-    if (editId) {
-      const found = list.find((i) => i.id === editId);
-      if (found) startEditIndicator(found);
-    }
+    fetchIndicators().then((list) => {
+      setIndicators(list);
+      const editId = searchParams.get('edit');
+      if (editId) {
+        const found = list.find((i) => i.id === editId);
+        if (found) startEditIndicator(found);
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const persist = (list: Indicator[]) => {
-    setIndicators(list);
-    saveIndicators(list);
-  };
+  const onRlsError = (e: unknown) =>
+    setActionError(
+      isEditor
+        ? `Échec de l'enregistrement : ${(e as Error).message}`
+        : "Action réservée aux éditeurs. Connecte-toi avec un compte autorisé.",
+    );
 
   // --- Indicateurs ---
   function startNewIndicator() {
@@ -90,7 +97,7 @@ export default function Admin() {
     setShowIndicatorForm(true);
   }
 
-  function saveIndicator() {
+  async function saveIndicator() {
     const axisFrom = (a: AxisForm): Axis => ({
       label: a.label,
       min: -10,
@@ -111,27 +118,36 @@ export default function Admin() {
       alert('Veuillez remplir tous les champs obligatoires');
       return;
     }
-
-    let next: Indicator[];
-    if (editingIndicator) {
-      next = indicators.map((i) => (i.id === newIndicator.id ? newIndicator : i));
-    } else {
-      if (indicators.some((i) => i.id === newIndicator.id)) {
-        alert('Un indicateur avec cet ID existe déjà');
-        return;
-      }
-      next = [...indicators, newIndicator];
+    if (!editingIndicator && indicators.some((i) => i.id === newIndicator.id)) {
+      alert('Un indicateur avec cet ID existe déjà');
+      return;
     }
 
-    persist(next);
-    setEditingIndicator(newIndicator);
-    setShowIndicatorForm(false);
+    try {
+      await upsertIndicator(newIndicator);
+      setIndicators((list) =>
+        list.some((i) => i.id === newIndicator.id)
+          ? list.map((i) => (i.id === newIndicator.id ? newIndicator : i))
+          : [...list, newIndicator],
+      );
+      setEditingIndicator(newIndicator);
+      setShowIndicatorForm(false);
+      setActionError(null);
+    } catch (e) {
+      onRlsError(e);
+    }
   }
 
-  function deleteIndicator(indicator: Indicator) {
+  async function deleteIndicator(indicator: Indicator) {
     if (!confirm(`Supprimer l'indicateur "${indicator.title}" ?`)) return;
-    persist(indicators.filter((i) => i.id !== indicator.id));
-    if (editingIndicator?.id === indicator.id) setEditingIndicator(null);
+    try {
+      await deleteIndicatorById(indicator.id);
+      setIndicators((list) => list.filter((i) => i.id !== indicator.id));
+      if (editingIndicator?.id === indicator.id) setEditingIndicator(null);
+      setActionError(null);
+    } catch (e) {
+      onRlsError(e);
+    }
   }
 
   // --- Points ---
@@ -147,26 +163,33 @@ export default function Admin() {
     setShowPointForm(true);
   }
 
-  function savePoint() {
+  async function savePoint() {
     if (!editingIndicator) return;
     const data = [...editingIndicator.data];
     if (editingPointIndex >= 0) data[editingPointIndex] = { ...pointForm };
     else data.push({ ...pointForm });
-    syncIndicatorData(data);
-    setShowPointForm(false);
+    if (await syncIndicatorData(data)) setShowPointForm(false);
   }
 
-  function deletePoint(index: number) {
+  async function deletePoint(index: number) {
     if (!editingIndicator) return;
     if (!confirm('Supprimer ce point ?')) return;
-    syncIndicatorData(editingIndicator.data.filter((_, i) => i !== index));
+    await syncIndicatorData(editingIndicator.data.filter((_, i) => i !== index));
   }
 
-  function syncIndicatorData(data: DataPoint[]) {
-    if (!editingIndicator) return;
+  async function syncIndicatorData(data: DataPoint[]): Promise<boolean> {
+    if (!editingIndicator) return false;
     const updated = { ...editingIndicator, data };
-    setEditingIndicator(updated);
-    persist(indicators.map((i) => (i.id === updated.id ? updated : i)));
+    try {
+      await upsertIndicator(updated);
+      setEditingIndicator(updated);
+      setIndicators((list) => list.map((i) => (i.id === updated.id ? updated : i)));
+      setActionError(null);
+      return true;
+    } catch (e) {
+      onRlsError(e);
+      return false;
+    }
   }
 
   // --- Helpers de formulaire ---
@@ -176,7 +199,10 @@ export default function Admin() {
   const setAxis = (axis: 'axisX' | 'axisY' | 'axisZ', field: keyof AxisForm, value: string) =>
     setIndicatorForm((f) => ({ ...f, [axis]: { ...f[axis], [field]: value } }));
 
-  const input = 'w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
+  const input =
+    'w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
+
+  const canEdit = isEditor;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -187,21 +213,68 @@ export default function Admin() {
           </Link>
         </nav>
 
-        <header className="mb-8 border-b border-slate-200 pb-4">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
           <h1 className="text-2xl font-bold text-slate-900">Administration des Indicateurs</h1>
+          {/* Barre d'authentification */}
+          <div className="flex items-center gap-3 text-sm">
+            {authLoading ? (
+              <span className="text-slate-400">…</span>
+            ) : email ? (
+              <>
+                <span className="text-slate-600">
+                  {email}{' '}
+                  {isEditor ? (
+                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-700">
+                      éditeur
+                    </span>
+                  ) : (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700">
+                      non autorisé
+                    </span>
+                  )}
+                </span>
+                <button onClick={signOut} className="text-blue-600 hover:underline">
+                  Se déconnecter
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={signInWithGoogle}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                Se connecter avec Google
+              </button>
+            )}
+          </div>
         </header>
+
+        {!authLoading && !canEdit && (
+          <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {email
+              ? 'Ton compte n’est pas dans la liste des éditeurs : consultation seule.'
+              : 'Connecte-toi avec un compte éditeur pour créer ou modifier des indicateurs.'}
+          </div>
+        )}
+
+        {actionError && (
+          <div className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {actionError}
+          </div>
+        )}
 
         <div className="grid min-h-[600px] grid-cols-1 gap-8 lg:grid-cols-[300px_1fr]">
           {/* Liste des indicateurs */}
           <div className="rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center justify-between border-b border-slate-100 p-4">
               <h2 className="font-semibold text-slate-900">Indicateurs</h2>
-              <button
-                onClick={startNewIndicator}
-                className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-blue-700"
-              >
-                + Nouveau
-              </button>
+              {canEdit && (
+                <button
+                  onClick={startNewIndicator}
+                  className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-blue-700"
+                >
+                  + Nouveau
+                </button>
+              )}
             </div>
             <div className="max-h-[500px] overflow-y-auto">
               {indicators.map((indicator) => (
@@ -218,14 +291,16 @@ export default function Admin() {
                       onClick={() => startEditIndicator(indicator)}
                       className="rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100"
                     >
-                      Éditer
+                      {canEdit ? 'Éditer' : 'Voir'}
                     </button>
-                    <button
-                      onClick={() => deleteIndicator(indicator)}
-                      className="rounded bg-red-500 px-2 py-1 text-xs text-white hover:bg-red-600"
-                    >
-                      Suppr.
-                    </button>
+                    {canEdit && (
+                      <button
+                        onClick={() => deleteIndicator(indicator)}
+                        className="rounded bg-red-500 px-2 py-1 text-xs text-white hover:bg-red-600"
+                      >
+                        Suppr.
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -234,7 +309,7 @@ export default function Admin() {
 
           {/* Panneau d'édition */}
           <div className="rounded-xl border border-slate-200 bg-white p-6">
-            {showIndicatorForm ? (
+            {showIndicatorForm && canEdit ? (
               <div>
                 <h3 className="mb-6 text-lg font-semibold text-slate-900">
                   {editingIndicator ? 'Modifier' : 'Créer'} un indicateur
@@ -310,12 +385,14 @@ export default function Admin() {
                 <div className="mb-4 flex items-center justify-between">
                   <h3 className="text-lg font-semibold text-slate-900">{editingIndicator.title}</h3>
                   <div className="flex gap-2">
-                    <button
-                      onClick={() => startEditIndicator(editingIndicator)}
-                      className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
-                    >
-                      Modifier
-                    </button>
+                    {canEdit && (
+                      <button
+                        onClick={() => startEditIndicator(editingIndicator)}
+                        className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+                      >
+                        Modifier
+                      </button>
+                    )}
                     <Link
                       to={`/indicateur/${editingIndicator.id}`}
                       className="rounded bg-emerald-500 px-3 py-1.5 text-sm text-white hover:bg-emerald-600"
@@ -340,12 +417,14 @@ export default function Admin() {
                 <div>
                   <div className="mb-3 flex items-center justify-between">
                     <h4 className="font-semibold text-slate-900">Points de données</h4>
-                    <button
-                      onClick={startNewPoint}
-                      className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
-                    >
-                      + Ajouter
-                    </button>
+                    {canEdit && (
+                      <button
+                        onClick={startNewPoint}
+                        className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+                      >
+                        + Ajouter
+                      </button>
+                    )}
                   </div>
 
                   {editingIndicator.data.length === 0 ? (
@@ -367,20 +446,22 @@ export default function Admin() {
                               ({point.x}, {point.y}, {point.z})
                             </span>
                           </div>
-                          <div className="flex gap-1">
-                            <button
-                              onClick={() => startEditPoint(point, index)}
-                              className="rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100"
-                            >
-                              Éditer
-                            </button>
-                            <button
-                              onClick={() => deletePoint(index)}
-                              className="rounded bg-red-500 px-2 py-1 text-xs text-white hover:bg-red-600"
-                            >
-                              Suppr.
-                            </button>
-                          </div>
+                          {canEdit && (
+                            <div className="flex gap-1">
+                              <button
+                                onClick={() => startEditPoint(point, index)}
+                                className="rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100"
+                              >
+                                Éditer
+                              </button>
+                              <button
+                                onClick={() => deletePoint(index)}
+                                className="rounded bg-red-500 px-2 py-1 text-xs text-white hover:bg-red-600"
+                              >
+                                Suppr.
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -389,7 +470,7 @@ export default function Admin() {
               </div>
             ) : (
               <div className="py-12 text-center text-slate-500">
-                <p>Sélectionnez un indicateur pour l'éditer ou créez-en un nouveau.</p>
+                <p>Sélectionnez un indicateur{canEdit ? ' pour l’éditer ou créez-en un nouveau' : ''}.</p>
               </div>
             )}
           </div>
@@ -397,7 +478,7 @@ export default function Admin() {
       </div>
 
       {/* Modal point */}
-      {showPointForm && (
+      {showPointForm && canEdit && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           onClick={() => setShowPointForm(false)}
@@ -438,9 +519,7 @@ export default function Admin() {
                     min={-10}
                     max={10}
                     step={0.1}
-                    onChange={(e) =>
-                      setPointForm((p) => ({ ...p, [axis]: Number(e.target.value) }))
-                    }
+                    onChange={(e) => setPointForm((p) => ({ ...p, [axis]: Number(e.target.value) }))}
                   />
                 </div>
               ))}

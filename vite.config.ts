@@ -2,10 +2,9 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-// base relatif + HashRouter => fonctionne sur GitHub Pages quel que soit le nom du repo,
-// sans 404.html ni BASE_PATH.
+// Servi à la racine sur Vercel (fallback SPA via vercel.json) + BrowserRouter.
 export default defineConfig({
-  base: './',
+  base: '/',
   plugins: [react(), tailwindcss()],
   build: {
     outDir: 'dist',

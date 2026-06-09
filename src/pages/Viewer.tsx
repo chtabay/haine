@@ -1,21 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { Indicator } from '../types';
-import { loadIndicators } from '../lib/storage';
+import { fetchIndicator } from '../lib/storage';
 import ThreeAxisChart from '../components/ThreeAxisChart';
 
 export default function Viewer() {
   const { slug } = useParams();
-  const [indicators, setIndicators] = useState<Indicator[]>([]);
+  const [indicator, setIndicator] = useState<Indicator | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setIndicators(loadIndicators());
-  }, []);
-
-  const indicator = useMemo(
-    () => indicators.find((i) => i.id === slug),
-    [indicators, slug],
-  );
+    setLoading(true);
+    fetchIndicator(slug ?? '')
+      .then(setIndicator)
+      .catch(() => setIndicator(null))
+      .finally(() => setLoading(false));
+  }, [slug]);
 
   useEffect(() => {
     document.title = indicator
@@ -42,7 +42,9 @@ export default function Viewer() {
         )}
       </nav>
 
-      {indicator ? (
+      {loading ? (
+        <div className="flex flex-1 items-center justify-center text-slate-400">Chargement…</div>
+      ) : indicator ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="shrink-0 border-b border-slate-100 bg-slate-50 px-4 py-3">
             <h2 className="text-lg font-semibold text-slate-900">{indicator.title}</h2>

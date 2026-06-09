@@ -37,21 +37,9 @@ npm run build
 
 ## 📦 Déploiement
 
-Ce projet est configuré pour se déployer automatiquement sur **GitHub Pages** à chaque push sur la branche `main`.
+Déployé sur **Vercel** (import du repo GitHub). Chaque push sur `main` déclenche un déploiement de production ; chaque branche/PR obtient une **preview deployment** dédiée. SPA servie à la racine, fallback géré par `vercel.json`.
 
-### Workflow de publication :
-
-1. **Développement local** : Modifiez et testez en local
-2. **Commit & Push** : Envoyez vos changements sur GitHub
-3. **Déploiement automatique** : GitHub Actions se charge du reste
-
-```bash
-git add .
-git commit -m "Ajout de nouveaux indicateurs"
-git push origin main
-```
-
-Le site sera mis à jour automatiquement en quelques minutes.
+Les données sont persistées dans **Supabase** (table `viz3d_indicators`) : lecture publique, écriture réservée aux éditeurs identifiés (Google login + allow-list `viz3d_editors`, RLS).
 
 ## 📱 Utilisation
 

@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Indicator } from '../types';
-import { loadIndicators } from '../lib/storage';
+import { fetchIndicators } from '../lib/storage';
 
 export default function Home() {
   const [indicators, setIndicators] = useState<Indicator[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setIndicators(loadIndicators());
+    fetchIndicators()
+      .then(setIndicators)
+      .catch((e) => setError(e.message ?? 'Erreur de chargement'))
+      .finally(() => setLoading(false));
   }, []);
 
   return (
@@ -31,7 +36,13 @@ export default function Home() {
           </Link>
         </nav>
 
-        {indicators.length === 0 ? (
+        {loading ? (
+          <div className="py-20 text-center text-slate-400">Chargement…</div>
+        ) : error ? (
+          <div className="rounded-xl border border-red-200 bg-red-50 py-12 text-center text-red-600">
+            {error}
+          </div>
+        ) : indicators.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white py-20 text-center text-slate-500">
             <p className="mb-4">Aucun indicateur créé pour le moment.</p>
             <Link
