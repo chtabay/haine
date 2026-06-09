@@ -1,4 +1,6 @@
-export const indicators = [
+import type { Indicator } from '../types';
+
+export const indicators: Indicator[] = [
   {
     "id": "analyse-produit-2024",
     "title": "Analyse Compétitive Produit 2024",

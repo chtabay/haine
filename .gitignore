@@ -2,8 +2,10 @@
 node_modules/
 
 # Build output
+dist/
 build/
 .svelte-kit/
+tsconfig.tsbuildinfo
 
 # Environment files
 .env

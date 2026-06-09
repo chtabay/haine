@@ -2,6 +2,8 @@
 
 Une application web pour créer et visualiser des données sur trois axes dans un espace 3D interactif.
 
+> **Stack** : React 18 + Vite + Tailwind CSS v4, Three.js pour le rendu 3D, routing client en `HashRouter`. SPA 100 % statique, persistance via `localStorage`.
+
 ## 🚀 Fonctionnalités
 
 - **Création d'indicateurs** : Définissez vos propres axes (ex: Coût, Qualité, Rapidité)
@@ -13,7 +15,7 @@ Une application web pour créer et visualiser des données sur trois axes dans u
 ## 🛠️ Développement Local
 
 ### Prérequis
-- Node.js (version 18 ou plus récente)
+- Node.js (version 20 ou plus récente)
 - npm
 
 ### Installation
@@ -69,4 +71,4 @@ Chaque indicateur contient :
 - **Points de données** avec coordonnées [-10, +10] et couleurs
 - **Titre** descriptif
 
-Les données sont sauvegardées dans `src/lib/data/indicators.ts`.
+Les données par défaut sont dans `src/data/indicators.ts` ; les modifications de l'utilisateur sont persistées dans le `localStorage` du navigateur.
